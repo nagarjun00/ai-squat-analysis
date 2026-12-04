@@ -19,7 +19,11 @@ import {
   XCircle,
 } from "lucide-react";
 import AnnotatedVideoPlayer from "@/components/AnnotatedVideoPlayer";
-import { AnalysisResponse, CriterionFinding } from "@/types/analysis";
+import {
+  AnalysisResponse,
+  CriterionFinding,
+  LLMProviderSettings,
+} from "@/types/analysis";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -71,6 +75,8 @@ export default function HomePage() {
   const [skillModalOpen, setSkillModalOpen] = useState(false);
   const [skillContent, setSkillContent] = useState<string>("");
   const [skillVersion, setSkillVersion] = useState<string>("");
+  const [llmSettings, setLlmSettings] = useState<LLMProviderSettings | null>(null);
+  const [isSwitchingProvider, setIsSwitchingProvider] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem("squatlab_theme");
@@ -80,6 +86,33 @@ export default function HomePage() {
     setDarkMode(prefersDark);
     document.documentElement.classList.toggle("dark", prefersDark);
   }, []);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/llm-provider`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LLMProviderSettings | null) => setLlmSettings(data))
+      .catch(() => setLlmSettings(null));
+  }, []);
+
+  const handleProviderChange = async (provider: "gemini" | "ollama") => {
+    if (!llmSettings || provider === llmSettings.provider) return;
+    setIsSwitchingProvider(true);
+    try {
+      const res = await fetch(`${API_BASE}/llm-provider`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      });
+      if (!res.ok) throw new Error("Unable to switch analysis provider.");
+      setLlmSettings(await res.json());
+      setErrorMsg("");
+    } catch {
+      setErrorMsg("Unable to switch the analysis provider. Is the backend running?");
+      setPhase("error");
+    } finally {
+      setIsSwitchingProvider(false);
+    }
+  };
 
   const toggleTheme = () => {
     const next = !darkMode;
@@ -217,6 +250,18 @@ export default function HomePage() {
     );
   }, [analysis]);
 
+  const videoSuitability = useMemo(() => {
+    if (!analysis) return null;
+    const { pose_detection_rate, bar_tracking_rate, quality_warnings } = analysis.evidence.metadata;
+    if (pose_detection_rate >= 0.8 && bar_tracking_rate >= 0.6 && !quality_warnings.length) {
+      return { label: "Suitable", tone: "text-emerald-600 dark:text-emerald-400", detail: "Landmarks and bar were tracked reliably." };
+    }
+    if (pose_detection_rate >= 0.5) {
+      return { label: "Review carefully", tone: "text-amber-700 dark:text-amber-300", detail: "Some tracking uncertainty affects the analysis." };
+    }
+    return { label: "Unsuitable", tone: "text-rose-600 dark:text-rose-400", detail: "Record a clearer, full-body side-view clip." };
+  }, [analysis]);
+
   return (
     <div className="min-h-screen bg-[#f6f6f4] dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors">
       {/* Top Bar */}
@@ -242,6 +287,29 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {llmSettings && (
+              <label className="hidden md:flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+                <span className="sr-only">Analysis provider</span>
+                <select
+                  value={llmSettings.provider}
+                  onChange={(e) =>
+                    handleProviderChange(e.target.value as "gemini" | "ollama")
+                  }
+                  disabled={isSwitchingProvider}
+                  className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  title={
+                    llmSettings.gemini_configured
+                      ? "Switch provider for new analyses"
+                      : "Configure GEMINI_API_KEY to enable Gemini"
+                  }
+                >
+                  <option value="gemini" disabled={!llmSettings.gemini_configured}>
+                    Gemini API
+                  </option>
+                  <option value="ollama">Ollama Local</option>
+                </select>
+              </label>
+            )}
             <button
               onClick={toggleTheme}
               aria-label="Toggle dark or light theme"
@@ -526,7 +594,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                  Skill v{analysis.assessment.skill_version}
+                  Skill v{analysis.assessment.skill_version} &bull; {analysis.assessment.provider_used.replaceAll("_", " ")}
                 </div>
               </div>
             </div>
@@ -547,6 +615,13 @@ export default function HomePage() {
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {analysis.assessment.unassessable_note}
               </p>
+              {videoSuitability && (
+                <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-xs">
+                  <span className="font-semibold text-zinc-700 dark:text-zinc-200">Video suitability: </span>
+                  <span className={`font-semibold ${videoSuitability.tone}`}>{videoSuitability.label}</span>
+                  <span className="text-zinc-600 dark:text-zinc-400"> - {videoSuitability.detail}</span>
+                </div>
+              )}
 
               {(analysis.assessment.used_fallback ||
                 analysis.evidence.metadata.quality_warnings.length > 0) && (
@@ -557,9 +632,11 @@ export default function HomePage() {
                   </div>
                   {analysis.assessment.used_fallback && (
                     <div>
-                      &bull; Deterministic rule-grounded fallback active (set{" "}
-                      <code>GEMINI_API_KEY</code> or <code>LLM_PROVIDER=ollama</code> in{" "}
-                      <code>backend/.env</code> for LLM reasoning).
+                      &bull; Deterministic rule-grounded fallback active: {" "}
+                      <span className="font-medium">
+                        {analysis.assessment.fallback_reason ||
+                          "The selected reasoning provider did not return a usable assessment."}
+                      </span>
                     </div>
                   )}
                   {analysis.evidence.metadata.quality_warnings.map((w, i) => (

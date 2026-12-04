@@ -17,7 +17,11 @@ from cv_pipeline import (
     analyze_squat_video,
 )
 from models import FrameTracking, MovementEvidence, Point2D, RepSummary, VideoMetadata
-from skill_agent import assess_squat_with_skill, load_skill_text
+from skill_agent import (
+    _deterministic_fallback_assessment,
+    assess_squat_with_skill,
+    load_skill_text,
+)
 
 
 class TestAllSquatFeatures(unittest.TestCase):
@@ -138,8 +142,10 @@ class TestAllSquatFeatures(unittest.TestCase):
             frames=[],
         )
 
-        assessment = assess_squat_with_skill(evidence)
-        self.assertGreaterEqual(len(assessment.findings), 4)
+        assessment = _deterministic_fallback_assessment(
+            evidence, "1.0.0", "test fallback"
+        )
+        self.assertGreaterEqual(len(assessment.findings), 15)
         for f in assessment.findings:
             self.assertTrue(len(f.source_citation) > 0)
             self.assertTrue(len(f.observed_measurement) > 0)
@@ -150,11 +156,13 @@ class TestAllSquatFeatures(unittest.TestCase):
         self.assertEqual(results_by_crit["Squat Depth (Below Parallel)"], "meets standard")
         self.assertEqual(
             results_by_crit["Barbell Path Verticality & Balance Over Midfoot"],
-            "meets standard",
+            "cannot assess",
         )
-        self.assertEqual(results_by_crit["Back Angle (Torso Inclination)"], "meets standard")
+        self.assertEqual(results_by_crit["Back Angle (Torso Inclination)"], "cannot assess")
+        self.assertEqual(results_by_crit["Hip Drive & Ascent Mechanics"], "cannot assess")
+        self.assertEqual(results_by_crit["Feet Flat on Floor (Heels Down)"], "cannot assess")
         self.assertEqual(
-            results_by_crit["Stance Width, Toe-Out Angle & Knee Tracking"],
+            results_by_crit["Stance Width (Heels Shoulder-Width Apart)"],
             "cannot assess",
         )
 

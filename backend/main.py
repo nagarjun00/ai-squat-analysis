@@ -3,21 +3,29 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from cv_pipeline import analyze_squat_video
 from models import AnalysisResponse
 from skill_agent import assess_squat_with_skill, load_skill_text
 
-load_dotenv()
+load_dotenv(override=True)
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v"}
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "50"))
 MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "60"))
+ACTIVE_LLM_PROVIDER: Literal["gemini", "ollama"] = (
+    "gemini" if os.getenv("LLM_PROVIDER", "auto").strip().lower() == "gemini" else "ollama"
+)
+
+
+class LLMProviderSettings(BaseModel):
+    provider: Literal["gemini", "ollama"]
 
 app = FastAPI(title="AI Squat Analysis API", version="1.0.0")
 
@@ -54,6 +62,33 @@ def get_skill():
     """Expose the active, inspectable skill file so users/reviewers can verify rule grounding."""
     text, version = load_skill_text()
     return {"version": version, "content": text}
+
+
+@app.get("/llm-provider")
+def get_llm_provider():
+    """Return the active runtime provider without exposing credentials."""
+    return {
+        "provider": ACTIVE_LLM_PROVIDER,
+        "gemini_configured": bool(
+            os.getenv("GEMINI_API_KEY", "").strip()
+            and os.getenv("GEMINI_API_KEY", "").strip() != "your_gemini_api_key_here"
+        ),
+        "ollama_model": os.getenv("OLLAMA_MODEL", "llama3.1:8b"),
+        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+    }
+
+
+@app.put("/llm-provider")
+def set_llm_provider(settings: LLMProviderSettings):
+    """Switch the provider for new analyses in this server process only."""
+    global ACTIVE_LLM_PROVIDER
+    if settings.provider == "gemini" and not get_llm_provider()["gemini_configured"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Gemini is not configured. Add a valid GEMINI_API_KEY first.",
+        )
+    ACTIVE_LLM_PROVIDER = settings.provider
+    return get_llm_provider()
 
 
 @app.post("/analyze", response_model=AnalysisResponse)
@@ -104,7 +139,9 @@ async def analyze_video(
             max_duration_sec=MAX_VIDEO_SECONDS,
             bar_seed=bar_seed,
         )
-        assessment = assess_squat_with_skill(evidence)
+        assessment = assess_squat_with_skill(
+            evidence, provider_override=ACTIVE_LLM_PROVIDER
+        )
 
         return AnalysisResponse(
             job_id=job_id,

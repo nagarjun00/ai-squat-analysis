@@ -92,6 +92,8 @@ class SkillAssessment(BaseModel):
     unassessable_note: str
     findings: list[CriterionFinding]
     used_fallback: bool = False
+    provider_used: Literal["gemini", "ollama", "deterministic_fallback", "unknown"] = "unknown"
+    fallback_reason: Optional[str] = None
 
 
 class AnalysisResponse(BaseModel):

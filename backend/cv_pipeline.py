@@ -385,6 +385,22 @@ def analyze_squat_video(
             f"Barbell plate/sleeve circle was only directly observed in {bar_rate:.0%} of frames; remaining frames use an estimated shoulder-region proxy."
         )
 
+    # MediaPipe can extrapolate feet just outside the frame while still reporting
+    # high confidence. Treat repeated bottom-edge foot points as cropped evidence.
+    boundary_foot_frames = sum(
+        1
+        for frame in frames_out
+        if (
+            (frame.heel and frame.heel.source == "observed" and frame.heel.y >= 0.985)
+            or (frame.toe and frame.toe.source == "observed" and frame.toe.y >= 0.985)
+        )
+    )
+    feet_cropped = boundary_foot_frames >= max(3, int(analyzed_n * 0.25))
+    if feet_cropped:
+        quality_warnings.append(
+            "Foot landmarks repeatedly touch the bottom image boundary; feet may be cropped."
+        )
+
     rep_ranges = _segment_reps(frames_out, effective_fps)
     reps_out: list[RepSummary] = []
 
@@ -396,6 +412,10 @@ def analyze_squat_video(
         rep_frames = frames_out[s_i : e_i + 1]
         bf = frames_out[b_i]
         warnings: list[str] = []
+        if feet_cropped:
+            warnings.append(
+                "Feet may be cropped at the bottom image boundary; foot-dependent checks are unreliable."
+            )
 
         # Depth
         depth_delta: Optional[float] = None
@@ -423,7 +443,7 @@ def analyze_squat_video(
 
         # Knee forward of toe
         knee_toe: Optional[float] = None
-        if bf.knee and bf.toe and overall_facing != "unknown":
+        if not feet_cropped and bf.knee and bf.toe and overall_facing != "unknown":
             sign = 1.0 if overall_facing == "right" else -1.0
             knee_toe = round((bf.knee.x - bf.toe.x) * sign, 4)
 
@@ -439,7 +459,7 @@ def analyze_squat_video(
                 for f in rep_frames
                 if f.barbell and f.barbell.source == "observed" and f.midfoot
             ]
-            if paired and overall_facing != "unknown":
+            if paired and overall_facing != "unknown" and not feet_cropped:
                 sign = 1.0 if overall_facing == "right" else -1.0
                 bar_midfoot_off = round(
                     float(np.mean([(bx - mx) * sign for bx, mx in paired])), 4
@@ -449,7 +469,7 @@ def analyze_squat_video(
 
         # Heel lift
         heel_lift: Optional[bool] = None
-        if baseline_heel_y is not None:
+        if baseline_heel_y is not None and not feet_cropped:
             rep_heels = [f.heel.y for f in rep_frames if f.heel and f.heel.source == "observed"]
             if rep_heels:
                 heel_lift = bool((baseline_heel_y - min(rep_heels)) > 0.015)

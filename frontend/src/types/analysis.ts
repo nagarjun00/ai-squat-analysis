@@ -87,6 +87,8 @@ export interface SkillAssessment {
   unassessable_note: string;
   findings: CriterionFinding[];
   used_fallback: boolean;
+  provider_used: "gemini" | "ollama" | "deterministic_fallback" | "unknown";
+  fallback_reason: string | null;
 }
 
 export interface AnalysisResponse {
@@ -94,4 +96,11 @@ export interface AnalysisResponse {
   status: "completed" | "failed";
   evidence: MovementEvidence;
   assessment: SkillAssessment;
+}
+
+export interface LLMProviderSettings {
+  provider: "gemini" | "ollama";
+  gemini_configured: boolean;
+  gemini_model: string;
+  ollama_model: string;
 }

@@ -105,6 +105,7 @@ Open `http://localhost:3000` in your browser.
 | `GEMINI_MODEL` | Gemini model ID | `gemini-3.1-flash-lite` |
 | `OLLAMA_BASE_URL` | Local Ollama server URL | `http://localhost:11434` |
 | `OLLAMA_MODEL` | Local Ollama model name | `llama3.1:8b` |
+| `OLLAMA_TIMEOUT_SEC` | Maximum local-model response time before safe fallback | `20` |
 | `SKILL_PATH` | Path to external skill Markdown file | `../skills/squat_standards.md` |
 | `MAX_VIDEO_SECONDS` | Maximum accepted video duration | `60` |
 | `MAX_UPLOAD_MB` | Maximum upload file size (MB) | `50` |
@@ -112,6 +113,9 @@ Open `http://localhost:3000` in your browser.
 ---
 
 ## Verification & Tests
+
+For the interview-facing architecture, verification evidence, known limitations, and
+candidate-supplied submission fields, see [SUBMISSION_NOTE.md](SUBMISSION_NOTE.md).
 
 Run the backend unit test suite:
 ```powershell
